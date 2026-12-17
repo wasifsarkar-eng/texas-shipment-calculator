@@ -1,0 +1,2 @@
+<?php
+defined('WP_UNINSTALL_PLUGIN') || exit; $s=get_option('tsc_settings',array()); if(empty($s['delete_data']))return; global $wpdb; foreach(array('locations','requests','route_cache') as $t)$wpdb->query('DROP TABLE IF EXISTS '.$wpdb->prefix.'tsc_'.$t); foreach(array('tsc_db_version','tsc_settings','tsc_cargo','tsc_urgencies','tsc_vehicles','tsc_services','tsc_flat_routes','tsc_holidays') as $o)delete_option($o);

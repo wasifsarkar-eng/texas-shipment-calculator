@@ -1,0 +1,31 @@
+<?php
+defined('ABSPATH') || exit;
+class TSC_Database {
+ const VERSION = '1.2.0';
+ public static function table($name) { global $wpdb; return $wpdb->prefix . 'tsc_' . $name; }
+ public static function activate() { global $wpdb; require_once ABSPATH . 'wp-admin/includes/upgrade.php'; $collate=$wpdb->get_charset_collate();
+  dbDelta('CREATE TABLE '.self::table('locations').' (id bigint unsigned NOT NULL AUTO_INCREMENT,name varchar(150) NOT NULL,city varchar(100) NOT NULL,zip varchar(20) NOT NULL,address text NULL,latitude decimal(10,7) NULL,longitude decimal(10,7) NULL,hub_code varchar(30) NULL,active tinyint(1) NOT NULL DEFAULT 1,sort_order int NOT NULL DEFAULT 0,PRIMARY KEY(id),KEY active(active)) '.$collate.';');
+  dbDelta('CREATE TABLE '.self::table('requests').' (id bigint unsigned NOT NULL AUTO_INCREMENT,reference_no varchar(40) NOT NULL,customer_name varchar(150) NOT NULL,company varchar(150) NULL,email varchar(190) NOT NULL,phone varchar(50) NULL,origin_id bigint unsigned NOT NULL,destination_id bigint unsigned NOT NULL,quote decimal(12,2) NOT NULL,request_status varchar(30) NOT NULL DEFAULT "new",pickup_date date NULL,payload longtext NOT NULL,notes longtext NULL,created_at datetime NOT NULL,PRIMARY KEY(id),UNIQUE KEY reference_no(reference_no),KEY request_status(request_status),KEY created_at(created_at)) '.$collate.';');
+  dbDelta('CREATE TABLE '.self::table('route_cache').' (cache_key varchar(191) NOT NULL,distance decimal(10,2) NOT NULL,minutes int NOT NULL,expires_at datetime NOT NULL,PRIMARY KEY(cache_key),KEY expires_at(expires_at)) '.$collate.';');
+  add_option('tsc_db_version',self::VERSION); add_option('tsc_settings',self::defaults()); self::seed(); }
+ public static function maybe_upgrade() { $installed=get_option('tsc_db_version'); if ($installed===self::VERSION) return; self::activate(); self::migrate($installed); update_option('tsc_db_version',self::VERSION); }
+ private static function migrate($from) {
+  if ($from && version_compare($from,'1.1.0','<')) { update_option('tsc_cargo',self::cargo_defaults()); $urgencies=get_option('tsc_urgencies',array()); foreach ($urgencies as &$u) if (($u['id']??'')==='hot') $u['percent']=25; unset($u); update_option('tsc_urgencies',$urgencies); }
+  if ($from && version_compare($from,'1.2.0','<')) { global $wpdb; $table=self::table('locations'); $rows=$wpdb->get_results("SELECT id,city,hub_code FROM $table",ARRAY_A); foreach ($rows as $r) { if (!empty($r['hub_code'])) continue; $code=self::hub_code_for($r['city']); if ($code) $wpdb->update($table,array('hub_code'=>$code),array('id'=>$r['id'])); } }
+ }
+ public static function hub_code_for($city) {
+  $known=array('Dallas'=>'DAL','Houston'=>'HOU','Austin'=>'AUS','San Antonio'=>'SAT');
+  if (isset($known[$city])) return $known[$city];
+  return strtoupper(substr(preg_replace('/[^A-Za-z]/','',$city),0,3));
+ }
+ public static function defaults() { return array('heading'=>'Calculate Your Texas<br>Shipment In Seconds.','subtitle'=>'Transparent pricing, no hidden fuel surcharges, and instant driver dispatch allocation.','currency'=>'USD','symbol'=>'$','weight_min'=>10,'weight_max'=>20000,'weight_default'=>250,'weight_step'=>10,'dispatch_fee'=>100,'global_per_mile'=>1.25,'global_minimum'=>150,'tax'=>0,'rounding'=>1,'eta'=>'12–18 Minutes','breakdown'=>'full','primary'=>'#14536A','dark'=>'#0E4256','input'=>'#4E7E91','accent'=>'#E50020','admin_email'=>get_option('admin_email'),'delete_data'=>0,'privacy_page'=>0,'google_key'=>'','wait_grace_minutes'=>10,'wait_rate_per_minute'=>1,'off_hours_rate'=>35,'night_start'=>'20:00','night_end'=>'06:00'); }
+ public static function cargo_defaults() { return array(
+  array('id'=>'auto','name'=>'Auto Parts','fixed'=>20,'mile'=>1.75,'included_miles'=>5,'active'=>1),
+  array('id'=>'packages','name'=>'Packages','fixed'=>25,'mile'=>2.25,'included_miles'=>0,'active'=>1),
+  array('id'=>'floral','name'=>'Floral','fixed'=>25,'mile'=>2.00,'included_miles'=>0,'active'=>1),
+  array('id'=>'deadlines','name'=>'Deadlines & Arrangements','fixed'=>30,'mile'=>2.50,'included_miles'=>0,'active'=>1),
+  array('id'=>'medical','name'=>'Medical','fixed'=>35,'mile'=>2.50,'included_miles'=>0,'active'=>1),
+  array('id'=>'specimen','name'=>'Specimen','fixed'=>45,'mile'=>3.00,'included_miles'=>0,'active'=>1),
+ ); }
+ private static function seed() { global $wpdb; if (!(int)$wpdb->get_var('SELECT COUNT(*) FROM '.self::table('locations'))) { foreach(array(array('Dallas DFW Hub','Dallas','75261'),array('Houston Hub','Houston','77002'),array('Austin Hub','Austin','78701'),array('San Antonio Hub','San Antonio','78205')) as $i=>$l) $wpdb->insert(self::table('locations'),array('name'=>$l[0],'city'=>$l[1],'zip'=>$l[2],'hub_code'=>self::hub_code_for($l[1]),'active'=>1,'sort_order'=>$i)); } if (!get_option('tsc_cargo')) update_option('tsc_cargo',self::cargo_defaults()); if (!get_option('tsc_urgencies')) update_option('tsc_urgencies',array(array('id'=>'hot','name'=>'Hot Shot Express','label'=>'< 2 Hours','flat'=>125,'percent'=>25,'max_distance'=>150,'active'=>1),array('id'=>'same','name'=>'Same Day Standard','label'=>'< 4 Hours','flat'=>55,'percent'=>0,'max_distance'=>500,'active'=>1),array('id'=>'next','name'=>'Next Morning','label'=>'8:00 AM Delivery','flat'=>0,'percent'=>0,'max_distance'=>1000,'active'=>1))); if (!get_option('tsc_vehicles')) update_option('tsc_vehicles',array(array('id'=>'cargo','name'=>'Cargo Van','max'=>1500,'base'=>0,'mile'=>0,'lift'=>0,'temp'=>0,'active'=>1),array('id'=>'sprinter','name'=>'Mercedes Sprinter Cargo Van','max'=>3500,'base'=>50,'mile'=>0.25,'lift'=>1,'temp'=>0,'active'=>1),array('id'=>'box','name'=>'Box Truck','max'=>10000,'base'=>110,'mile'=>0.45,'lift'=>1,'temp'=>0,'active'=>1),array('id'=>'refrigerated','name'=>'Refrigerated Box Truck','max'=>20000,'base'=>175,'mile'=>0.6,'lift'=>1,'temp'=>1,'active'=>1))); if (!get_option('tsc_services')) update_option('tsc_services',array(array('id'=>'temperature','name'=>'Temperature Control / Cold Chain','flat'=>85,'percent'=>0,'mile'=>0,'pound'=>0,'vehicle'=>'refrigerated','active'=>1),array('id'=>'liftgate','name'=>'Power Liftgate Equipped','flat'=>29,'percent'=>0,'mile'=>0,'pound'=>0,'vehicle'=>'','active'=>1))); if (get_option('tsc_holidays',false)===false) update_option('tsc_holidays',array()); }
+}
